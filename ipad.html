@@ -1,0 +1,367 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+    <meta charset="UTF-8">
+    <title>เกม วันวิสาขบูชา - เวอร์ชันกล้องหน้า iPad ต่อทีวี</title>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js" crossorigin="anonymous"></script>
+
+    <style>
+        body { text-align: center; background-color: #fcf3e8; font-family: 'Segoe UI', Thonburi, sans-serif; color: #333; margin: 0; padding: 10px; }
+        h1 { color: #d35400; margin-bottom: 5px; font-size: 28px; }
+        #score-board { font-size: 24px; font-weight: bold; color: #27ae60; background: white; display: inline-block; padding: 5px 20px; border-radius: 20px; box-shadow: 0 4px 6px rgba(0,0,0,0.05); margin-bottom: 10px; }
+        
+        .container { position: relative; display: inline-block; width: 640px; height: 480px; margin: 0 auto; }
+        video#webcam, canvas { position: absolute; left: 0; top: 0; border-radius: 15px; box-shadow: 0 10px 25px rgba(0,0,0,0.1); }
+
+        #reward-video-container {
+            position: absolute;
+            left: 50%; top: 50%;
+            transform: translate(-50%, -50%);
+            width: 360px; height: 270px;
+            z-index: 999; 
+            background: #000000;
+            border: 6px solid #2ecc71; 
+            border-radius: 15px;
+            box-shadow: 0 15px 35px rgba(0,0,0,0.6);
+            display: none; overflow: hidden;
+        }
+
+        #wrong-video-container {
+            position: absolute;
+            left: 50%; top: 50%;
+            transform: translate(-50%, -50%);
+            width: 360px; height: 270px;
+            z-index: 999; 
+            background: #000000;
+            border: 6px solid #e74c3c; 
+            border-radius: 15px;
+            box-shadow: 0 15px 35px rgba(0,0,0,0.6);
+            display: none; overflow: hidden;
+        }
+
+        #summary-screen {
+            position: absolute;
+            left: 0; top: 0; width: 640px; height: 480px;
+            background: rgba(252, 243, 232, 0.95);
+            border-radius: 15px;
+            z-index: 1000;
+            display: none;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+        }
+        #summary-screen h2 { font-size: 36px; color: #d35400; margin: 10px; }
+        #summary-screen p { font-size: 48px; font-weight: bold; color: #27ae60; margin: 10px; }
+        #restart-btn { 
+            padding: 12px 30px; font-size: 20px; font-weight: bold; background: #3498db; 
+            color: white; border: none; border-radius: 25px; cursor: pointer; box-shadow: 0 4px 10px rgba(0,0,0,0.15);
+            transition: 0.2s;
+        }
+        #restart-btn:hover { background: #2980b9; transform: scale(1.05); }
+
+        .reward-media { width: 100%; height: 100%; object-fit: cover; }
+    </style>
+</head>
+<body>
+
+    <h1>🙏 เกมตอบคำถาม วันวิสาขบูชา 🙏</h1>
+    <div id="score-board">ข้อที่: <span id="questionNum">1</span>/<span id="totalNum">10</span> | คะแนน: <span id="scoreText">0</span></div>
+    
+    <div class="container">
+        <video id="webcam" width="640" height="480" autoplay playsinline style="display: none;"></video>
+        <canvas id="gameCanvas" width="640" height="480"></canvas>
+
+        <div id="reward-video-container">
+            <video id="rewardVideo" class="reward-media" playsinline muted>
+                <source src="clapping.mp4" type="video/mp4">
+            </video>
+        </div>
+
+        <div id="wrong-video-container">
+            <video id="wrongVideo" class="reward-media" playsinline muted>
+                <source src="funny.mp4" type="video/mp4">
+            </video>
+        </div>
+
+        <div id="summary-screen">
+            <h2>🎉 จบเกมแล้วจ้า! 🎉</h2>
+            <div style="font-size: 20px;">สรุปคะแนนที่หนู ๆ ทำได้</div>
+            <p id="finalScoreText">0 / 10 คะแนน</p>
+            <button id="restart-btn" onclick="restartGame()">🔄 เล่นใหม่อีกรอบ</button>
+        </div>
+    </div>
+    
+    <div id="status" style="background:#e67e22; color:white; padding:8px; border-radius:10px; display:inline-block; font-weight:bold; margin-top:10px; cursor: pointer;">
+        ⚠️ คุณครูโปรด "แตะหน้าจอตรงนี้ 1 ครั้ง" เพื่อเปิดระบบเสียงและสิทธิ์กล้องหน้าครับ
+    </div>
+
+    <script>
+        const videoElement = document.getElementById('webcam');
+        const canvasElement = document.getElementById('gameCanvas');
+        const canvasCtx = canvasElement.getContext('2d');
+        const statusText = document.getElementById('status');
+        const scoreText = document.getElementById('scoreText');
+        const questionNumText = document.getElementById('questionNum');
+        const totalNumText = document.getElementById('totalNum');
+        
+        const rewardContainer = document.getElementById('reward-video-container');
+        const rewardVideo = document.getElementById('rewardVideo');
+        const wrongContainer = document.getElementById('wrong-video-container');
+        const wrongVideo = document.getElementById('wrongVideo');
+        const summaryScreen = document.getElementById('summary-screen');
+        const finalScoreText = document.getElementById('finalScoreText');
+
+        const masterQuizData = [
+            { q: "วันวิสาขบูชาเกี่ยวข้องกับใคร?", l: "พระพุทธเจ้า", r: "พระเยซู", ans: "left" },
+            { q: "วันวิสาขบูชาเกิดเหตุการณ์สำคัญกี่เหตุการณ์?", l: "3 เหตุการณ์", r: "5 เหตุการณ์", ans: "left" },
+            { q: "เหตุการณ์ใดเกิดขึ้นในวันวิสาขบูชา?", l: "ประสูติ ตรัสรู้ ปรินิพพาน", r: "บวช แต่งงาน เดินทาง", ans: "left" },
+            { q: "วันวิสาขบูชาตรงกับวันใด?", l: "วันขึ้น 15 ค่ำ เดือน 6", r: "วันขึ้น 15 ค่ำ เดือน 8", ans: "left" },
+            { q: "กิจกรรมใดที่พุทธศาสนิกชนมักทำในตอนค่ำ?", l: "ตักบาตรเทโว", r: "เวียนเทียนรอบโบสถ์", ans: "right" },
+            { q: "การเวียนเทียนต้องเดินกี่รอบ?", l: "3 รอบ", r: "1 รอบ", ans: "left" },
+            { q: "พระพุทธเจ้าทรงตรัสรู้หลักธรรมใด?", l: "อริยสัจ4", r: "โอวาทปาติโมกข์", ans: "left" },
+            { q: "วันวิสาขบูชาเป็นวันสำคัญของศาสนาใด?", l: "พระพุทธศาสนา", r: "ศาสนาคริสต์", ans: "left" },
+            { q: "เหตุการณ์ใดไม่ได้เกิดขึ้นในวันวิสาขบูชา?", l: "แสดงปฐมเทศนา", r: "ตรัสรู้", ans: "left" },
+            { q: "วันวิสาขบูชา ได้รับยกย่องเป็นวันสำคัญโดยองค์กรใด?", l: "UNESCO", r: "สหประชาชาติ (UN)", ans: "right" }
+        ];
+
+        let quizData = [...masterQuizData]; 
+        let currentQuizIndex = 0;
+        let score = 0;
+        let totalQuestionsPlayed = 0; 
+        
+        let currentQuestion = "";
+        let leftAnswerText = "";
+        let rightAnswerText = "";
+        
+        const leftArea = { x: 40, y: 180, width: 160, height: 160 };
+        const rightArea = { x: 440, y: 180, width: 160, height: 160 };
+
+        let leftTouchFrames = 0;
+        let rightTouchFrames = 0;
+        const REQUIRED_FRAMES = 15; 
+        
+        let isShowingResult = false;
+        let lastResultStatus = ""; 
+        let isAudioUnlocked = false; 
+        let isGameOver = false;
+
+        totalNumText.textContent = masterQuizData.length;
+
+        statusText.addEventListener('click', function() {
+            isAudioUnlocked = true;
+            statusText.style.background = "#27ae60";
+            statusText.innerText = "👍 ระบบพร้อมทำงาน 100% แล้วครับคุณครู!";
+            rewardVideo.play().then(() => rewardVideo.pause()).catch(e => {});
+            wrongVideo.play().then(() => wrongVideo.pause()).catch(e => {});
+        }, { once: true });
+
+        document.body.addEventListener('click', function() {
+            if(!isAudioUnlocked) {
+                isAudioUnlocked = true;
+                statusText.style.background = "#27ae60";
+                statusText.innerText = "👍 ระบบพร้อมทำงาน 100% แล้วครับคุณครู!";
+            }
+        }, { once: true });
+
+        function showNextQuestion() {
+            lastResultStatus = ""; 
+            if (totalQuestionsPlayed >= masterQuizData.length) {
+                isGameOver = true;
+                finalScoreText.innerText = `${score} / ${masterQuizData.length} คะแนน`;
+                summaryScreen.style.display = "flex"; 
+                return;
+            }
+            questionNumText.textContent = totalQuestionsPlayed + 1;
+            currentQuizIndex = Math.floor(Math.random() * quizData.length);
+            const currentQuiz = quizData[currentQuizIndex];
+            currentQuestion = currentQuiz.q;
+            leftAnswerText = currentQuiz.l;
+            rightAnswerText = currentQuiz.r;
+            leftTouchFrames = 0;
+            rightTouchFrames = 0;
+        }
+
+        // ✨ กลับมาใช้ระบบคำนวณแบบกลับด้าน (Mirrored) เพื่อให้ปุ่มตรงกับกล้องหน้า
+        function checkCollision(pointX, pointY, area) {
+            const mirroredX = 1 - pointX; 
+            const pixelX = mirroredX * canvasElement.width;
+            const pixelY = pointY * canvasElement.height;
+            return (pixelX >= area.x && pixelX <= area.x + area.width &&
+                    pixelY >= area.y && pixelY <= area.y + area.height);
+        }
+
+        function handleAnswer(selectedSide) {
+            if (isShowingResult || isGameOver) return;
+            isShowingResult = true;
+            const currentQuiz = quizData[currentQuizIndex];
+            let delayTime = 1200; 
+            totalQuestionsPlayed++; 
+
+            if (selectedSide === currentQuiz.ans) {
+                score++;
+                scoreText.textContent = score;
+                lastResultStatus = "correct"; 
+                rewardContainer.style.display = "block";
+                rewardVideo.currentTime = 0; 
+                if (isAudioUnlocked) rewardVideo.muted = false;
+                rewardVideo.play().catch(e => {});
+                delayTime = 4500; 
+            } else {
+                lastResultStatus = "wrong"; 
+                wrongContainer.style.display = "block";
+                wrongVideo.currentTime = 0;
+                if (isAudioUnlocked) wrongVideo.muted = false;
+                wrongVideo.play().catch(e => {});
+                delayTime = 1500; 
+            }
+
+            quizData.splice(currentQuizIndex, 1);
+            setTimeout(() => {
+                rewardContainer.style.display = "none";
+                wrongContainer.style.display = "none";
+                try {
+                    rewardVideo.pause(); rewardVideo.muted = true;
+                    wrongVideo.pause(); wrongVideo.muted = true;
+                } catch(e) {}
+                isShowingResult = false;
+                showNextQuestion();
+            }, delayTime);
+        }
+
+        function restartGame() {
+            quizData = [...masterQuizData];
+            score = 0;
+            totalQuestionsPlayed = 0;
+            isGameOver = false;
+            scoreText.textContent = "0";
+            summaryScreen.style.display = "none";
+            showNextQuestion();
+        }
+
+        function drawRoundRect(ctx, x, y, width, height, radius, fill, stroke) {
+            ctx.beginPath();
+            ctx.moveTo(x + radius, y);
+            ctx.lineTo(x + width - radius, y);
+            ctx.quadraticCurveTo(x + width, y, x + width, y + radius);
+            ctx.lineTo(x + width, y + height - radius);
+            ctx.quadraticCurveTo(x + width, y + height, x + width - radius, y + height);
+            ctx.lineTo(x + radius, y + height);
+            ctx.quadraticCurveTo(x, y + height, x, y + height - radius);
+            ctx.lineTo(x, y + radius);
+            ctx.quadraticCurveTo(x, y, x + radius, y);
+            ctx.closePath();
+            if (fill) { ctx.fillStyle = fill; ctx.fill(); }
+            if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = 4; ctx.stroke(); }
+        }
+
+        function wrapText(ctx, text, x, y, maxWidth, lineHeight) {
+            const words = text.split('');
+            let line = '';
+            for(let n = 0; n < words.length; n++) {
+                let testLine = line + words[n];
+                let metrics = ctx.measureText(testLine);
+                let testWidth = metrics.width;
+                if (testWidth > maxWidth && n > 0) {
+                    ctx.fillText(line, x, y);
+                    line = words[n];
+                    y += lineHeight;
+                } else { line = testLine; }
+            }
+            ctx.fillText(line, x, y);
+        }
+
+        function onResults(results) {
+            canvasCtx.save();
+            canvasCtx.clearRect(0, 0, canvasElement.width, canvasElement.height);
+            
+            // ✨ กลับด้านภาพเป็นกระจกเงา (Mirror) เพื่อให้เด็ก ๆ มองจอทีวีแล้วไม่งงขวา-ซ้าย
+            canvasCtx.translate(canvasElement.width, 0);
+            canvasCtx.scale(-1, 1);
+            canvasCtx.drawImage(results.image, 0, 0, canvasElement.width, canvasElement.height);
+            
+            let isLeftTouching = false;
+            let isRightTouching = false;
+
+            if (!isShowingResult && !isGameOver && results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
+                for (const landmarks of results.multiHandLandmarks) {
+                    drawConnectors(canvasCtx, landmarks, HAND_CONNECTIONS, {color: '#2ecc71', lineWidth: 4});
+                    drawLandmarks(canvasCtx, landmarks, {color: '#e74c3c', lineWidth: 1, radius: 4});
+
+                    for (let i = 0; i < landmarks.length; i++) {
+                        if (checkCollision(landmarks[i].x, landmarks[i].y, leftArea)) isLeftTouching = true;
+                        if (checkCollision(landmarks[i].x, landmarks[i].y, rightArea)) isRightTouching = true;
+                    }
+                }
+            }
+            canvasCtx.restore();
+
+            let leftColor = "rgba(231, 76, 60, 0.75)";  
+            let rightColor = "rgba(52, 152, 219, 0.75)"; 
+
+            if (isShowingResult) {
+                const currentQuiz = masterQuizData.find(item => item.q === currentQuestion);
+                if (lastResultStatus === "correct") {
+                    leftColor = (currentQuiz?.ans === "left") ? "rgba(46, 204, 113, 0.95)" : "rgba(231, 76, 60, 0.2)";
+                    rightColor = (currentQuiz?.ans === "right") ? "rgba(46, 204, 113, 0.95)" : "rgba(52, 152, 219, 0.2)";
+                } else if (lastResultStatus === "wrong") {
+                    leftColor = (currentQuiz?.ans === "left") ? "rgba(231, 76, 60, 0.2)" : "rgba(46, 204, 113, 0.95)";
+                    rightColor = (currentQuiz?.ans === "right") ? "rgba(231, 76, 60, 0.2)" : "rgba(46, 204, 113, 0.95)";
+                }
+            } else {
+                if (isLeftTouching && isRightTouching) {
+                    leftTouchFrames = 0; rightTouchFrames = 0;
+                    leftColor = "rgba(127, 143, 166, 0.9)"; rightColor = "rgba(127, 143, 166, 0.9)"; 
+                } else {
+                    if (isLeftTouching && !isGameOver) {
+                        leftTouchFrames++; leftColor = "rgba(241, 196, 15, 0.9)"; 
+                        if (leftTouchFrames >= REQUIRED_FRAMES) handleAnswer("left");
+                    } else { leftTouchFrames = 0; }
+
+                    if (isRightTouching && !isGameOver) {
+                        rightTouchFrames++; rightColor = "rgba(241, 196, 15, 0.9)"; 
+                        if (rightTouchFrames >= REQUIRED_FRAMES) handleAnswer("right");
+                    } else { rightTouchFrames = 0; }
+                }
+            }
+
+            if (!isGameOver) {
+                drawRoundRect(canvasCtx, 50, 20, 540, 80, 10, "#f39c12", "#ffffff");
+                canvasCtx.fillStyle = "#ffffff";
+                canvasCtx.font = "bold 20px 'Segoe UI', Thonburi, sans-serif";
+                canvasCtx.textAlign = "center";
+                wrapText(canvasCtx, currentQuestion, 320, 52, 500, 26);
+
+                drawRoundRect(canvasCtx, leftArea.x, leftArea.y, leftArea.width, leftArea.height, 15, leftColor, "#ffffff");
+                canvasCtx.fillStyle = "#ffffff";
+                canvasCtx.font = "bold 18px 'Segoe UI', Thonburi, sans-serif";
+                canvasCtx.textAlign = "center";
+                canvasCtx.fillText(leftAnswerText, leftArea.x + (leftArea.width/2), leftArea.y + (leftArea.height/2) + 6);
+
+                drawRoundRect(canvasCtx, rightArea.x, rightArea.y, rightArea.width, rightArea.height, 15, rightColor, "#ffffff");
+                canvasCtx.fillStyle = "#ffffff";
+                canvasCtx.font = "bold 18px 'Segoe UI', Thonburi, sans-serif";
+                canvasCtx.textAlign = "center";
+                canvasCtx.fillText(rightAnswerText, rightArea.x + (rightArea.width/2), rightArea.y + (rightArea.height/2) + 6);
+            }
+        }
+
+        const hands = new Hands({
+            locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`
+        });
+        hands.setOptions({ maxNumHands: 2, modelComplexity: 1, minDetectionConfidence: 0.5, minTrackingConfidence: 0.5 });
+        hands.onResults(onResults);
+
+        // ✨ ปรับกลับมาเรียกใช้กล้องหน้า (facingMode: 'user')
+        const camera = new Camera(videoElement, {
+            onFrame: async () => { await hands.send({image: videoElement}); },
+            width: 640, height: 480,
+            facingMode: 'user'
+        });
+        camera.start();
+
+        showNextQuestion();
+    </script>
+</body>
+</html>
